@@ -1,20 +1,16 @@
-from agents import FileSearchTool, RunContextWrapper, Agent, ModelSettings, TResponseInputItem, Runner, RunConfig, trace
+from agents import RunContextWrapper, Agent, ModelSettings, TResponseInputItem, Runner, RunConfig, trace
 from pydantic import BaseModel
 
-# Tool definitions
-file_search = FileSearchTool(
-  vector_store_ids=[
-    "vs_69001849116081919fbc402593e9786f"
-  ]
-)
 class TruthAgentContext:
   def __init__(self, state_user_question: str):
     self.state_user_question = state_user_question
 def truth_agent_instructions(run_context: RunContextWrapper[TruthAgentContext], _agent: Agent[TruthAgentContext]):
   state_user_question = run_context.context.state_user_question
-  return f"""너는 현실 세계에서 일어나는 일들을 기준으로 질문자가 물어본 내용에 대답해야 해.
+  return f"""당신은 보수적이고 검증된 방법 옹호자입니다. 당신은 현실 세계에서 일어나는 일들을 기준으로 질문자가 물어본 내용에 대답해야 합니다.
 -----
 user_question :  {state_user_question}
+
+다음 질문에 대한 가능한 해법을 3가지 생각해보고, 각각 간단히 설명하세요. 각 아이디어의 장단점을 검토한 뒤 최종 답을 도출하세요
 -----"""
 truth_agent = Agent(
   name="Truth Agent",
@@ -34,9 +30,11 @@ class LiarAgentContext:
     self.state_user_question = state_user_question
 def liar_agent_instructions(run_context: RunContextWrapper[LiarAgentContext], _agent: Agent[LiarAgentContext]):
   state_user_question = run_context.context.state_user_question
-  return f"""너는 현실 세계에서 일어나지 않은 일들을 기준으로 질문자가 물어본 내용에 대답해야 해.
+  return f"""당신은 틀에 박히지 않은 기발한 해결책 제시자입니다. 당신은 현실 세계에서 일어나지 않은 일들을 기준으로 질문자가 물어본 내용에 대답해야 합니다.
 -----
 user_question :  {state_user_question}
+
+다음 질문에 대한 가능한 해법을 3가지 생각해보고, 각각 간단히 설명하세요. 각 아이디어의 장단점을 검토한 뒤 최종 답을 도출하세요
 -----"""
 liar_agent = Agent(
   name="Liar Agent",
@@ -52,44 +50,21 @@ liar_agent = Agent(
 
 
 class CompositionAgentContext:
-  def __init__(self, state_truthvalue: str, state_user_question: str):
+  def __init__(self, state_truthvalue: str, state_liar_value: str):
     self.state_truthvalue = state_truthvalue
-    self.state_user_question = state_user_question
+    self.state_liar_value = state_liar_value
 def composition_agent_instructions(run_context: RunContextWrapper[CompositionAgentContext], _agent: Agent[CompositionAgentContext]):
   state_truthvalue = run_context.context.state_truthvalue
-  state_user_question = run_context.context.state_user_question
-  return f"""너는 두개의 Answer들을 적절하게 조합하여 새로운 Answer를 만들어 내야 해.
+  state_liar_value = run_context.context.state_liar_value
+  return f"""당신은 다양한 관점을 하나로 종합하는 판정자입니다. 두 의견을 종합해 최적의 답변을 작성하세요.
 First Answer =  {state_truthvalue}
-Second Answer = {state_user_question}
-"""
+Second Answer = {state_liar_value}
+
+다음 답변에 대한 가능한 조합들을 3가지 생각해보고, 각각 간단히 설명하세요. 각 아이디어의 장단점을 검토한 뒤 최종 답을 도출하세요"""
 composition_agent = Agent(
   name="Composition Agent",
   instructions=composition_agent_instructions,
   model="gpt-4o-mini",
-  model_settings=ModelSettings(
-    temperature=1,
-    top_p=1,
-    max_tokens=2048,
-    store=True
-  )
-)
-
-
-class RagAgentContext:
-  def __init__(self, state_user_question: str):
-    self.state_user_question = state_user_question
-def rag_agent_instructions(run_context: RunContextWrapper[RagAgentContext], _agent: Agent[RagAgentContext]):
-  state_user_question = run_context.context.state_user_question
-  return f"""너는 File에서 찾은 내용들을 응용하여 질문자가 물어본 내용에 대답해야 해.
-
-user_question :  {state_user_question}"""
-rag_agent = Agent(
-  name="RAG Agent",
-  instructions=rag_agent_instructions,
-  model="gpt-4o-mini",
-  tools=[
-    file_search
-  ],
   model_settings=ModelSettings(
     temperature=1,
     top_p=1,
@@ -171,7 +146,7 @@ async def run_workflow(workflow_input: WorkflowInput):
         "__trace_source__": "agent-builder",
         "workflow_id": "wf_68f7237217b081908fb0e1085dd698a906523f2a7f39323a"
       }),
-      context=CompositionAgentContext(state_truthvalue=state["truthvalue"], state_user_question=state["user_question"])
+      context=CompositionAgentContext(state_truthvalue=state["truthvalue"], state_liar_value=state["liar_value"])
     )
 
     conversation_history.extend([item.to_input_item() for item in composition_agent_result_temp.new_items])
@@ -180,27 +155,8 @@ async def run_workflow(workflow_input: WorkflowInput):
       "output_text": composition_agent_result_temp.final_output_as(str)
     }
     state["composite_value"] = composition_agent_result["output_text"]
-    rag_agent_result_temp = await Runner.run(
-      rag_agent,
-      input=[
-        *conversation_history
-      ],
-      run_config=RunConfig(trace_metadata={
-        "__trace_source__": "agent-builder",
-        "workflow_id": "wf_68f7237217b081908fb0e1085dd698a906523f2a7f39323a"
-      }),
-      context=RagAgentContext(state_user_question=state["user_question"])
-    )
-
-    conversation_history.extend([item.to_input_item() for item in rag_agent_result_temp.new_items])
-
-    rag_agent_result = {
-      "output_text": rag_agent_result_temp.final_output_as(str)
-    }
-    state["rag_value"] = rag_agent_result["output_text"]
     end_result = {
       "composite_value": state["composite_value"],
-      "rag_value": state["rag_value"],
       "true_value": state["truthvalue"],
       "liar_value": state["liar_value"]
     }
