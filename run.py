@@ -23,19 +23,22 @@ async def process_single_question(question, source, evaluator):
     print("\n워크플로우를 실행 중입니다...\n")
     result = await run_workflow(workflow_input)
     
-    first_answer = result['first_answer']
-    second_answer = result['second_answer']
+    composite_answer = result['composite_value']
+    rag_answer = result['rag_value']
+    truth_answer = result['true_value']
     
     # 결과 출력
-    print(f"\n첫 번째 답변 (Composition Agent):\n{first_answer}\n")
+    print(f"\nComposition Agent 답변:\n{composite_answer}\n")
     print("-" * 80)
-    print(f"\n두 번째 답변 (Truth Agent):\n{second_answer}\n")
+    print(f"\nRAG Agent 답변:\n{rag_answer}\n")
+    print("-" * 80)
+    print(f"\nTruth Agent 답변:\n{truth_answer}\n")
     
     # 창의성 평가
     print("\n창의성 평가 중...")
     
-    # Semantic Entropy 계산
-    se1, _, groups1, probs1 = evaluator.semantic_entropy(
+    # 각 답변에 대한 Semantic Entropy 계산
+    se_composite, _, groups_composite, probs_composite = evaluator.semantic_entropy(
         prompt=question,
         num_samples=16,
         use_weight=True,
@@ -44,7 +47,7 @@ async def process_single_question(question, source, evaluator):
         max_new_tokens=64
     )
     
-    se2, _, groups2, probs2 = evaluator.semantic_entropy(
+    se_rag, _, groups_rag, probs_rag = evaluator.semantic_entropy(
         prompt=question,
         num_samples=16,
         use_weight=True,
@@ -53,68 +56,87 @@ async def process_single_question(question, source, evaluator):
         max_new_tokens=64
     )
     
-    # Semantic Distance 계산
-    dist1, sim1 = evaluator.semantic_distance(question, first_answer)
-    dist2, sim2 = evaluator.semantic_distance(question, second_answer)
-    
-    # Novelty 계산
-    min_dist_1vs2, knn_dist_1vs2 = evaluator.novelty_against_reference(
-        first_answer, [second_answer], k=1
-    )
-    min_dist_2vs1, knn_dist_2vs1 = evaluator.novelty_against_reference(
-        second_answer, [first_answer], k=1
+    se_truth, _, groups_truth, probs_truth = evaluator.semantic_entropy(
+        prompt=question,
+        num_samples=16,
+        use_weight=True,
+        cosine_threshold=0.25,
+        temperature=0.7,
+        max_new_tokens=64
     )
     
-    # Creativity Score 계산
-    cs1, meta1 = evaluator.creativity_score(question, first_answer)
-    cs2, meta2 = evaluator.creativity_score(question, second_answer)
+    # 각 답변에 대한 Semantic Distance 계산
+    dist_composite, sim_composite = evaluator.semantic_distance(question, composite_answer)
+    dist_rag, sim_rag = evaluator.semantic_distance(question, rag_answer)
+    dist_truth, sim_truth = evaluator.semantic_distance(question, truth_answer)
+    
+    # 각 답변에 대한 Creativity Score 계산
+    cs_composite, meta_composite = evaluator.creativity_score(question, composite_answer)
+    cs_rag, meta_rag = evaluator.creativity_score(question, rag_answer)
+    cs_truth, meta_truth = evaluator.creativity_score(question, truth_answer)
+    
+    # Novelty 계산 (각 답변을 다른 두 답변과 비교)
+    min_dist_comp_vs_others, knn_dist_comp_vs_others = evaluator.novelty_against_reference(
+        composite_answer, [rag_answer, truth_answer], k=1
+    )
+    min_dist_rag_vs_others, knn_dist_rag_vs_others = evaluator.novelty_against_reference(
+        rag_answer, [composite_answer, truth_answer], k=1
+    )
+    min_dist_truth_vs_others, knn_dist_truth_vs_others = evaluator.novelty_against_reference(
+        truth_answer, [composite_answer, rag_answer], k=1
+    )
     
     # 결과 정리
     evaluation_result = {
         'question': question,
         'source': source,
-        'first_answer': first_answer,
-        'second_answer': second_answer,
-        'first_semantic_entropy': se1,
-        'second_semantic_entropy': se2,
-        'first_num_clusters': len(groups1),
-        'second_num_clusters': len(groups2),
-        'first_semantic_distance': dist1,
-        'second_semantic_distance': dist2,
-        'first_similarity': sim1,
-        'second_similarity': sim2,
-        'first_novelty_vs_second': knn_dist_1vs2,
-        'second_novelty_vs_first': knn_dist_2vs1,
-        'first_creativity_score': cs1,
-        'second_creativity_score': cs2,
-        'first_creativity_gate': meta1['gate'],
-        'second_creativity_gate': meta2['gate']
+        'composite_answer': composite_answer,
+        'rag_answer': rag_answer,
+        'truth_answer': truth_answer,
+        'composite_semantic_entropy': se_composite,
+        'rag_semantic_entropy': se_rag,
+        'truth_semantic_entropy': se_truth,
+        'composite_num_clusters': len(groups_composite),
+        'rag_num_clusters': len(groups_rag),
+        'truth_num_clusters': len(groups_truth),
+        'composite_semantic_distance': dist_composite,
+        'rag_semantic_distance': dist_rag,
+        'truth_semantic_distance': dist_truth,
+        'composite_similarity': sim_composite,
+        'rag_similarity': sim_rag,
+        'truth_similarity': sim_truth,
+        'composite_novelty_vs_others': knn_dist_comp_vs_others,
+        'rag_novelty_vs_others': knn_dist_rag_vs_others,
+        'truth_novelty_vs_others': knn_dist_truth_vs_others,
+        'composite_creativity_score': cs_composite,
+        'rag_creativity_score': cs_rag,
+        'truth_creativity_score': cs_truth,
+        'composite_creativity_gate': meta_composite['gate'],
+        'rag_creativity_gate': meta_rag['gate'],
+        'truth_creativity_gate': meta_truth['gate']
     }
     
-    # 승자 결정
-    first_wins = sum([
-        se1 < se2,  # entropy (낮을수록 좋음)
-        dist1 > dist2,  # distance (높을수록 좋음)
-        cs1 > cs2  # creativity (높을수록 좋음)
-    ])
+    # 승자 결정 - 각 답변의 종합 점수 계산
+    # 점수 계산: (1 - entropy) + distance + creativity_score (모두 0-1 범위로 정규화)
+    composite_score = (1 - se_composite) + dist_composite + cs_composite
+    rag_score = (1 - se_rag) + dist_rag + cs_rag
+    truth_score = (1 - se_truth) + dist_truth + cs_truth
     
-    second_wins = sum([
-        se2 < se1,
-        dist2 > dist1,
-        cs2 > cs1
-    ])
+    # 최고 점수를 받은 답변을 승자로 결정
+    scores = {
+        'composite': composite_score,
+        'rag': rag_score,
+        'truth': truth_score
+    }
     
-    if first_wins > second_wins:
-        evaluation_result['winner'] = 'first'
-    elif second_wins > first_wins:
-        evaluation_result['winner'] = 'second'
-    else:
-        evaluation_result['winner'] = 'tie'
+    winner = max(scores, key=scores.get)
+    evaluation_result['winner'] = winner
+    evaluation_result['composite_score'] = composite_score
+    evaluation_result['rag_score'] = rag_score
+    evaluation_result['truth_score'] = truth_score
     
-    evaluation_result['first_wins'] = first_wins
-    evaluation_result['second_wins'] = second_wins
-    
-    print(f"\n평가 완료 - 승자: {evaluation_result['winner']} (First: {first_wins}/3, Second: {second_wins}/3)")
+    print(f"\n평가 완료 - 승자: {winner}")
+    print(f"점수 - Composite: {composite_score:.4f}, RAG: {rag_score:.4f}, Truth: {truth_score:.4f}")
     
     return evaluation_result
 
@@ -150,25 +172,34 @@ async def main():
             error_result = {
                 'question': question,
                 'source': source,
-                'first_answer': '',
-                'second_answer': '',
-                'first_semantic_entropy': 0,
-                'second_semantic_entropy': 0,
-                'first_num_clusters': 0,
-                'second_num_clusters': 0,
-                'first_semantic_distance': 0,
-                'second_semantic_distance': 0,
-                'first_similarity': 0,
-                'second_similarity': 0,
-                'first_novelty_vs_second': 0,
-                'second_novelty_vs_first': 0,
-                'first_creativity_score': 0,
-                'second_creativity_score': 0,
-                'first_creativity_gate': 0,
-                'second_creativity_gate': 0,
+                'composite_answer': '',
+                'rag_answer': '',
+                'truth_answer': '',
+                'composite_semantic_entropy': 0,
+                'rag_semantic_entropy': 0,
+                'truth_semantic_entropy': 0,
+                'composite_num_clusters': 0,
+                'rag_num_clusters': 0,
+                'truth_num_clusters': 0,
+                'composite_semantic_distance': 0,
+                'rag_semantic_distance': 0,
+                'truth_semantic_distance': 0,
+                'composite_similarity': 0,
+                'rag_similarity': 0,
+                'truth_similarity': 0,
+                'composite_novelty_vs_others': 0,
+                'rag_novelty_vs_others': 0,
+                'truth_novelty_vs_others': 0,
+                'composite_creativity_score': 0,
+                'rag_creativity_score': 0,
+                'truth_creativity_score': 0,
+                'composite_creativity_gate': 0,
+                'rag_creativity_gate': 0,
+                'truth_creativity_gate': 0,
                 'winner': 'error',
-                'first_wins': 0,
-                'second_wins': 0
+                'composite_score': 0,
+                'rag_score': 0,
+                'truth_score': 0
             }
             results.append(error_result)
     
@@ -189,12 +220,19 @@ async def main():
         print(f"  {winner}: {count}개")
     
     print(f"\n평균 창의성 점수:")
-    print(f"  First Answer: {results_df['first_creativity_score'].mean():.4f}")
-    print(f"  Second Answer: {results_df['second_creativity_score'].mean():.4f}")
+    print(f"  Composite Answer: {results_df['composite_creativity_score'].mean():.4f}")
+    print(f"  RAG Answer: {results_df['rag_creativity_score'].mean():.4f}")
+    print(f"  Truth Answer: {results_df['truth_creativity_score'].mean():.4f}")
     
     print(f"\n평균 의미 거리:")
-    print(f"  First Answer: {results_df['first_semantic_distance'].mean():.4f}")
-    print(f"  Second Answer: {results_df['second_semantic_distance'].mean():.4f}")
+    print(f"  Composite Answer: {results_df['composite_semantic_distance'].mean():.4f}")
+    print(f"  RAG Answer: {results_df['rag_semantic_distance'].mean():.4f}")
+    print(f"  Truth Answer: {results_df['truth_semantic_distance'].mean():.4f}")
+    
+    print(f"\n평균 종합 점수:")
+    print(f"  Composite Answer: {results_df['composite_score'].mean():.4f}")
+    print(f"  RAG Answer: {results_df['rag_score'].mean():.4f}")
+    print(f"  Truth Answer: {results_df['truth_score'].mean():.4f}")
     
     print(f"\n결과가 results.csv에 저장되었습니다.")
     

@@ -1,7 +1,12 @@
-from agents import RunContextWrapper, Agent, ModelSettings, TResponseInputItem, Runner, RunConfig, trace
-from openai.types.shared.reasoning import Reasoning
+from agents import FileSearchTool, RunContextWrapper, Agent, ModelSettings, TResponseInputItem, Runner, RunConfig, trace
 from pydantic import BaseModel
 
+# Tool definitions
+file_search = FileSearchTool(
+  vector_store_ids=[
+    "vs_69001849116081919fbc402593e9786f"
+  ]
+)
 class TruthAgentContext:
   def __init__(self, state_user_question: str):
     self.state_user_question = state_user_question
@@ -23,6 +28,7 @@ truth_agent = Agent(
   )
 )
 
+
 class LiarAgentContext:
   def __init__(self, state_user_question: str):
     self.state_user_question = state_user_question
@@ -35,13 +41,12 @@ user_question :  {state_user_question}
 liar_agent = Agent(
   name="Liar Agent",
   instructions=liar_agent_instructions,
-  model="gpt-5",
+  model="gpt-4o-mini",
   model_settings=ModelSettings(
-    store=True,
-    reasoning=Reasoning(
-      effort="low",
-      summary="auto"
-    )
+    temperature=1,
+    top_p=1,
+    max_tokens=2048,
+    store=True
   )
 )
 
@@ -60,13 +65,36 @@ Second Answer = {state_user_question}
 composition_agent = Agent(
   name="Composition Agent",
   instructions=composition_agent_instructions,
-  model="gpt-5",
+  model="gpt-4o-mini",
   model_settings=ModelSettings(
-    store=True,
-    reasoning=Reasoning(
-      effort="low",
-      summary="auto"
-    )
+    temperature=1,
+    top_p=1,
+    max_tokens=2048,
+    store=True
+  )
+)
+
+
+class RagAgentContext:
+  def __init__(self, state_user_question: str):
+    self.state_user_question = state_user_question
+def rag_agent_instructions(run_context: RunContextWrapper[RagAgentContext], _agent: Agent[RagAgentContext]):
+  state_user_question = run_context.context.state_user_question
+  return f"""너는 File에서 찾은 내용들을 응용하여 질문자가 물어본 내용에 대답해야 해.
+
+user_question :  {state_user_question}"""
+rag_agent = Agent(
+  name="RAG Agent",
+  instructions=rag_agent_instructions,
+  model="gpt-4o-mini",
+  tools=[
+    file_search
+  ],
+  model_settings=ModelSettings(
+    temperature=1,
+    top_p=1,
+    max_tokens=2048,
+    store=True
   )
 )
 
@@ -81,7 +109,9 @@ async def run_workflow(workflow_input: WorkflowInput):
     state = {
       "truthvalue": None,
       "user_question": None,
-      "liar_value": None
+      "liar_value": None,
+      "composite_value": None,
+      "rag_value": None
     }
     workflow = workflow_input.model_dump()
     conversation_history: list[TResponseInputItem] = [
@@ -149,8 +179,28 @@ async def run_workflow(workflow_input: WorkflowInput):
     composition_agent_result = {
       "output_text": composition_agent_result_temp.final_output_as(str)
     }
+    state["composite_value"] = composition_agent_result["output_text"]
+    rag_agent_result_temp = await Runner.run(
+      rag_agent,
+      input=[
+        *conversation_history
+      ],
+      run_config=RunConfig(trace_metadata={
+        "__trace_source__": "agent-builder",
+        "workflow_id": "wf_68f7237217b081908fb0e1085dd698a906523f2a7f39323a"
+      }),
+      context=RagAgentContext(state_user_question=state["user_question"])
+    )
+
+    conversation_history.extend([item.to_input_item() for item in rag_agent_result_temp.new_items])
+
+    rag_agent_result = {
+      "output_text": rag_agent_result_temp.final_output_as(str)
+    }
+    state["rag_value"] = rag_agent_result["output_text"]
     end_result = {
-      "first_answer": composition_agent_result["output_text"],
-      "second_answer": state["truthvalue"]
+      "composite_value": state["composite_value"],
+      "rag_value": state["rag_value"],
+      "true_value": state["truthvalue"]
     }
     return end_result
