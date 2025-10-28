@@ -23,7 +23,6 @@ truth_agent = Agent(
   )
 )
 
-
 class LiarAgentContext:
   def __init__(self, state_user_question: str):
     self.state_user_question = state_user_question
