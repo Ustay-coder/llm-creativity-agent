@@ -201,6 +201,7 @@ async def run_workflow(workflow_input: WorkflowInput):
     end_result = {
       "composite_value": state["composite_value"],
       "rag_value": state["rag_value"],
-      "true_value": state["truthvalue"]
+      "true_value": state["truthvalue"],
+      "liar_value": state["liar_value"]
     }
     return end_result
