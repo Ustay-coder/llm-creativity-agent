@@ -602,3 +602,9 @@ score, metadata = evaluator.creativity_score(question, answer)
 
 MIT License
 
+
+## 변동 사항
+1. test_dataset.csv 에 창의성을 평가할 수 있는 10개의 질문을 출처와 함께 저장. (11.28, 10.00)
+2. 모델의 속도, temperature 조절을 위해 gpt-5 -> gpt-4o-mini 로 조절 (11.28, 10.00)
+
+
